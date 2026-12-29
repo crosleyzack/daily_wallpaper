@@ -26,9 +26,21 @@ To use your own wallpapers and quotes, you can either:
 - fork the repo to change the quotes.json and wallpapers directory
 - pass in custom flags to `create` wallpaper command
 
+### Filter quotes by tag
+
+Add an optional `tags` array to a quote, for example `"tags": ["time", "healing"]`.
+Use `--tag` to choose a random quote with that exact, case-sensitive tag.
+You can combine it with `--author` and `--wallpaper`. A quote must match every
+filter you supply. Without `--tag`, quotes with and without tags are eligible.
+
+```sh
+cargo run -- create --tag peace --dry-run
+cargo run -- create --tag time --author Seneca --dry-run
+```
+
 # Quotes Schema
 
-Schema to use for quote entries in the `quotes.json` file. All values other than `quote` and `author` have a default in `create_wallpaper.sh` and can be ommitted.
+Each entry in `quotes.json` requires only `quote` and `author`. All other fields are optional.
 
 ```json
 {
@@ -44,6 +56,11 @@ Schema to use for quote entries in the `quotes.json` file. All values other than
       "type": "string",
       "description": "Specifies the author for the quote",
       "exclusiveMinimum": 0,
+    },
+    "tags": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Tags used by the --tag filter"
     },
     "fileRegex": {
       "type": "string",

@@ -13,6 +13,7 @@ pub struct Args {
     pub quotes_file: PathBuf,
     pub out_file: PathBuf,
     pub author: Option<String>,
+    pub tag: Option<String>,
     pub wallpaper: Option<String>,
     pub dry_run: bool,
 }
@@ -22,6 +23,8 @@ pub struct Args {
 pub struct Quote {
     pub quote: String,
     pub author: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
     pub file_regex: Option<String>,
     pub words_per_line: Option<i32>,
     pub font_size: Option<f64>,
@@ -38,6 +41,7 @@ pub fn create(args: Args) -> Result<(), Error> {
         args.quotes_file.as_ref(),
         &QuoteFilter {
             author: args.author,
+            tag: args.tag,
             wallpaper: args.wallpaper,
         },
     )?;
@@ -100,8 +104,10 @@ fn get_wallpaper(dir: &Path, quote: &Quote) -> Result<PathBuf, Error> {
     Ok(wallpaper.clone())
 }
 
+#[derive(Default)]
 struct QuoteFilter {
     author: Option<String>,
+    tag: Option<String>,
     wallpaper: Option<String>,
 }
 
@@ -110,8 +116,8 @@ fn random_quote(file: &Path, filter: &QuoteFilter) -> Result<Quote, Error> {
     let all_quotes = read_quotes_file(file)?;
     let quote = all_quotes
         .into_iter()
-        // apply author and wallpaper filters if supplied
         .filter(|q| filter.author.as_deref().is_none_or(|a| q.author == a))
+        .filter(|q| filter.tag.as_ref().is_none_or(|tag| q.tags.contains(tag)))
         .filter(|q| {
             filter.wallpaper.as_deref().is_none_or(|w| {
                 q.file_regex
@@ -183,6 +189,7 @@ mod tests {
             quotes_file: dir.write("quotes.json", sample_quotes_json()),
             out_file: dir.path.join("wallpaper.png"),
             author: None,
+            tag: None,
             wallpaper: None,
             dry_run: false,
         }
@@ -197,6 +204,7 @@ mod tests {
             },
             {
                 "author": "Seneca",
+                "tags": ["stoicism", "time"],
                 "fileRegex": "landscape",
                 "wordsPerLine": 8,
                 "quote": "Life is long, if you know how to use it"
@@ -214,6 +222,7 @@ mod tests {
         Quote {
             quote: quote.to_string(),
             author: author.to_string(),
+            tags: Vec::new(),
             file_regex: file_regex.map(ToString::to_string),
             words_per_line: None,
             font_size: None,
@@ -276,6 +285,8 @@ mod tests {
         let quotes = read_quotes_file(&file).unwrap();
         assert_eq!(quotes.len(), 3);
         assert_eq!(quotes[0].author, "Marcus Aurelius");
+        assert_eq!(quotes[0].tags, Vec::<String>::new());
+        assert_eq!(quotes[1].tags, ["stoicism", "time"]);
         assert_eq!(quotes[1].words_per_line, Some(8));
         assert_eq!(quotes[2].file_regex.as_deref(), Some("buddha"));
         assert_eq!(quotes[2].font_size, Some(110.0));
@@ -306,14 +317,7 @@ mod tests {
     fn random_quote_no_filter() {
         let dir = TestDir::new();
         let file = dir.write("quotes.json", sample_quotes_json());
-        let quote = random_quote(
-            &file,
-            &QuoteFilter {
-                author: None,
-                wallpaper: None,
-            },
-        )
-        .unwrap();
+        let quote = random_quote(&file, &QuoteFilter::default()).unwrap();
         let authors = ["Marcus Aurelius", "Seneca", "Gautama Buddha"];
         assert!(authors.contains(&quote.author.as_str()));
     }
@@ -324,7 +328,7 @@ mod tests {
         let file = dir.write("quotes.json", sample_quotes_json());
         let filter = QuoteFilter {
             author: Some("Seneca".to_string()),
-            wallpaper: None,
+            ..QuoteFilter::default()
         };
         let quote = random_quote(&file, &filter).unwrap();
         assert_eq!(quote.author, "Seneca");
@@ -336,7 +340,7 @@ mod tests {
         let file = dir.write("quotes.json", sample_quotes_json());
         let filter = QuoteFilter {
             author: Some("Nobody".to_string()),
-            wallpaper: None,
+            ..QuoteFilter::default()
         };
         let err = random_quote(&file, &filter).unwrap_err();
         assert_eq!(err.kind(), ErrorKind::NotFound);
@@ -344,12 +348,64 @@ mod tests {
     }
 
     #[test]
+    fn random_quote_matches_any_tag_on_a_quote() {
+        let dir = TestDir::new();
+        let file = dir.write("quotes.json", sample_quotes_json());
+        for tag in ["stoicism", "time"] {
+            let filter = QuoteFilter {
+                tag: Some(tag.to_string()),
+                ..QuoteFilter::default()
+            };
+            assert_eq!(random_quote(&file, &filter).unwrap().author, "Seneca");
+        }
+    }
+
+    #[test]
+    fn random_quote_requires_an_exact_tag() {
+        let dir = TestDir::new();
+        let file = dir.write("quotes.json", sample_quotes_json());
+        for tag in ["Time", "tim", "unknown"] {
+            let filter = QuoteFilter {
+                tag: Some(tag.to_string()),
+                ..QuoteFilter::default()
+            };
+            let err = random_quote(&file, &filter).unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::NotFound);
+            assert_eq!(err.to_string(), "no matching quotes found");
+        }
+    }
+
+    #[test]
+    fn random_quote_combines_tag_author_and_wallpaper() {
+        let dir = TestDir::new();
+        let file = dir.write("quotes.json", sample_quotes_json());
+        let mut filter = QuoteFilter {
+            author: Some("Seneca".to_string()),
+            tag: Some("time".to_string()),
+            wallpaper: Some("landscape.png".to_string()),
+        };
+        assert_eq!(random_quote(&file, &filter).unwrap().author, "Seneca");
+
+        filter.author = Some("Marcus Aurelius".to_string());
+        assert_eq!(
+            random_quote(&file, &filter).unwrap_err().kind(),
+            ErrorKind::NotFound
+        );
+        filter.author = None;
+        filter.wallpaper = Some("buddha.png".to_string());
+        assert_eq!(
+            random_quote(&file, &filter).unwrap_err().kind(),
+            ErrorKind::NotFound
+        );
+    }
+
+    #[test]
     fn random_quote_wallpaper_filter() {
         let dir = TestDir::new();
         let file = dir.write("quotes.json", sample_quotes_json());
         let filter = QuoteFilter {
-            author: None,
             wallpaper: Some("buddha.png".to_string()),
+            ..QuoteFilter::default()
         };
         let quote = random_quote(&file, &filter).unwrap();
         let regex = Regex::new(quote.file_regex.as_deref().unwrap()).unwrap();
@@ -359,10 +415,7 @@ mod tests {
     #[test]
     fn random_quote_missing_file() {
         let dir = TestDir::new();
-        let filter = QuoteFilter {
-            author: None,
-            wallpaper: None,
-        };
+        let filter = QuoteFilter::default();
         let err = random_quote(&dir.path().join("nope.json"), &filter).unwrap_err();
         assert_eq!(err.kind(), ErrorKind::NotFound);
     }
@@ -420,6 +473,21 @@ mod tests {
         let quote = quote_with("Author", None, "A quote");
         let err = get_wallpaper(&dir.path().join("nope"), &quote).unwrap_err();
         assert!(err.kind() == ErrorKind::NotFound || err.kind() == ErrorKind::PermissionDenied);
+    }
+
+    #[test]
+    fn create_dry_run_rejects_nonmatching_tag() {
+        let dir = TestDir::new();
+        let mut args = sample_args(&dir);
+        fs::write(args.wallpapers_dir.join("landscape1.png"), "x").unwrap();
+        args.author = Some("Marcus Aurelius".to_string());
+        args.tag = Some("time".to_string());
+        args.dry_run = true;
+        let out = args.out_file.clone();
+        let err = create(args).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::NotFound);
+        assert_eq!(err.to_string(), "no matching quotes found");
+        assert!(!out.exists());
     }
 
     #[test]
