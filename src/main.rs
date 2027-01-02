@@ -44,6 +44,10 @@ enum Commands {
         #[arg(long)]
         author: Option<String>,
 
+        /// only consider quotes with this exact, case-sensitive tag
+        #[arg(long)]
+        tag: Option<String>,
+
         /// specific base wallpaper to generate with
         #[arg(long)]
         wallpaper: Option<String>,
@@ -101,6 +105,7 @@ fn main() {
             quotes_file,
             out_file,
             author,
+            tag,
             wallpaper,
             dry_run,
         } => {
@@ -109,6 +114,7 @@ fn main() {
                 quotes_file,
                 out_file,
                 author,
+                tag,
                 wallpaper,
                 dry_run,
             };
